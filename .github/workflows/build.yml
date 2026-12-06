@@ -1,0 +1,112 @@
+name: Build Care Edition APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Init Standalone Capacitor Project
+        run: |
+          mkdir -p www
+          cp index.html www/index.html
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/geolocation@6
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.ttb.hkbus.care",
+            "appName": "香港巴士-關愛版",
+            "webDir": "www",
+            "server": {
+              "androidScheme": "https"
+            }
+          }
+          EOF
+          npx cap add android
+
+      - name: Inject GPS Permissions & Custom App Icon
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3-pil
+          python3 - << 'PY'
+          import os, glob
+          from PIL import Image, ImageDraw
+
+          mf = "android/app/src/main/AndroidManifest.xml"
+          with open(mf, "r", encoding="utf-8") as f:
+              txt = f.read()
+          perms = """
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+              <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+          """
+          if "ACCESS_FINE_LOCATION" not in txt:
+              txt = txt.replace("</manifest>", perms + "\n</manifest>")
+          if "usesCleartextTraffic" not in txt:
+              txt = txt.replace("<application", '<application android:usesCleartextTraffic="true"')
+          with open(mf, "w", encoding="utf-8") as f:
+              f.write(txt)
+
+          imgs = glob.glob("icon.*") + glob.glob("*.png") + glob.glob("*.jpg") + glob.glob("*.jpeg")
+          if imgs:
+              im = Image.open(imgs[0]).convert("RGBA")
+              w, h = im.size
+              for pt in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]:
+                  px = im.getpixel(pt)
+                  if px[0] > 220 and px[1] > 220 and px[2] > 220:
+                      ImageDraw.floodfill(im, pt, (7, 19, 38, 255), thresh=45)
+
+              sizes = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+              fg_sizes = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
+              for dpi, sz in sizes.items():
+                  d = f"android/app/src/main/res/mipmap-{dpi}"
+                  os.makedirs(d, exist_ok=True)
+                  sq = im.resize((sz, sz), Image.LANCZOS)
+                  sq.save(f"{d}/ic_launcher.png")
+                  mask = Image.new("L", (sz, sz), 0)
+                  ImageDraw.Draw(mask).ellipse((0, 0, sz, sz), fill=255)
+                  rnd = Image.new("RGBA", (sz, sz), (7, 19, 38, 255))
+                  rnd.paste(sq, (0, 0), mask)
+                  rnd.save(f"{d}/ic_launcher_round.png")
+              for dpi, fsz in fg_sizes.items():
+                  d = f"android/app/src/main/res/mipmap-{dpi}"
+                  bg = Image.new("RGBA", (fsz, fsz), (7, 19, 38, 255))
+                  isz = int(fsz * 0.68)
+                  off = (fsz - isz) // 2
+                  bg.paste(im.resize((isz, isz), Image.LANCZOS), (off, off))
+                  bg.save(f"{d}/ic_launcher_foreground.png")
+              bg_xml = "android/app/src/main/res/values/ic_launcher_background.xml"
+              if os.path.exists(bg_xml):
+                  with open(bg_xml, "w", encoding="utf-8") as f:
+                      f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#071326</color>\n</resources>\n')
+          PY
+          npx cap sync android
+
+      - name: Build Standalone APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../hkbus-care-v2.0.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hkbus-care-apk
+          path: hkbus-care-v2.0.apk
