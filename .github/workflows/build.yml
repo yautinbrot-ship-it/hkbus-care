@@ -1,4 +1,4 @@
-name: Build Care Edition (No Secrets Required)
+name: Build Care Edition AAB (Google Play)
 
 on:
   push:
@@ -34,22 +34,73 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Build Debug APK & Release AAB
+      - name: Inject GPS Permissions & Custom App Icon
+        run: |
+          # 1. 注入 GPS 定位權限
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i '/<application/i \    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />' "$MANIFEST"
+
+          # 2. 準備自訂黃色巴士圖示（如果 Repo 有 icon.png 會優先用）
+          sudo apt-get update -qq && sudo apt-get install -y -qq librsvg2-bin imagemagick
+          if [ ! -f "icon.png" ]; then
+            cat << 'EOF' > bus_icon.svg
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+            <rect width="64" height="64" rx="12" fill="#071326"/>
+            <rect x="13" y="7" width="38" height="47" rx="8" fill="#ffd000" stroke="#fff" stroke-width="2"/>
+            <rect x="17" y="11" width="30" height="11" rx="3" fill="#0f294a"/>
+            <rect x="17" y="24" width="30" height="9" rx="2" fill="#091326"/>
+            <path d="M23 28.2c0-1.5 1.9-2.4 3-.9 1.1-1.5 3-.6 3 .9 0 1.8-3 3.4-3 3.4s-3-1.6-3-3.4z" fill="#ef4444"/>
+            <text x="39" y="31" font-size="7.5" font-weight="900" fill="#ffd000" text-anchor="middle" font-family="sans-serif">關愛</text>
+            <rect x="17" y="35" width="30" height="11" rx="3" fill="#1e3a5f"/>
+            <circle cx="21" cy="50" r="2.6" fill="#ef4444"/>
+            <circle cx="43" cy="50" r="2.6" fill="#ef4444"/>
+          </svg>
+          EOF
+            rsvg-convert -w 512 -h 512 bus_icon.svg -o icon.png
+          fi
+
+          # 3. 清除 Capacitor 預設藍色圖示，並寫入各解像度自訂圖示
+          rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          for entry in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+            dir="android/app/src/main/res/mipmap-${entry%%:*}"
+            size="${entry##*:}"
+            mkdir -p "$dir"
+            convert icon.png -resize "${size}x${size}" "$dir/ic_launcher.png"
+            convert icon.png -resize "${size}x${size}" "$dir/ic_launcher_round.png"
+          done
+
+      - name: Inject Keystore & Verify Secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "❌ 有 GitHub Secret 留空咗！"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > android/app/release.jks
+          keytool -list -keystore android/app/release.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
+          echo "✅ 金鑰檢查通過！"
+
+      - name: Build Signed AAB
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug bundleRelease --no-daemon
+          ./gradlew bundleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file="$(pwd)/app/release.jks" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
 
-      - name: Check Generated Files
-        run: |
-          echo "=== 實際產出嘅 APK / AAB 檔案 ==="
-          find android -type f \( -name "*.apk" -o -name "*.aab" \) || true
-
-      - name: Upload Artifacts
+      - name: Upload AAB Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: hkbus-care-files
-          path: |
-            android/**/*.apk
-            android/**/*.aab
+          name: hkbus-care-release-aab
+          path: android/**/*.aab
           if-no-files-found: error
