@@ -40,11 +40,16 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug bundleRelease --no-daemon
 
+      - name: Check Generated Files
+        run: |
+          echo "=== 實際產出嘅 APK / AAB 檔案 ==="
+          find android -type f \( -name "*.apk" -o -name "*.aab" \) || true
+
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: hkbus-care-files
           path: |
-            android/app/build/outputs/apk/debug/*.apk
-            android/app/build/outputs/bundle/release/*.aab
+            android/**/*.apk
+            android/**/*.aab
           if-no-files-found: error
