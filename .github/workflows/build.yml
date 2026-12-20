@@ -44,17 +44,30 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.jks
           cd android
           chmod +x gradlew
+          SUCCESS=0
           for i in 1 2 3; do
             ./gradlew bundleRelease --no-daemon \
               -Pandroid.injected.signing.store.file=$(pwd)/app/release.jks \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
-              && break || (echo "Retry $i after Maven 429..." && sleep 20)
+              && SUCCESS=1 && break || (echo "Retry $i after Maven 429..." && sleep 20)
           done
+          if [ "$SUCCESS" -ne 1 ]; then
+            echo "Build failed after 3 attempts"
+            exit 1
+          fi
+
+      - name: Check Generated Files
+        run: |
+          echo "=== 尋找產出嘅 AAB / APK 檔案 ==="
+          find android -type f \( -name "*.aab" -o -name "*.apk" \) || true
 
       - name: Upload AAB Artifact
         uses: actions/upload-artifact@v4
         with:
           name: hkbus-care-release-aab
-          path: android/app/build/outputs/bundle/release/app-release.aab
+          path: |
+            android/**/*.aab
+            android/app/build/outputs/bundle/**/*.aab
+          if-no-files-found: error
