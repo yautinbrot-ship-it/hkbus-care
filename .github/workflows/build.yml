@@ -34,34 +34,38 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Inject Keystore & Build Signed AAB
+      - name: Inject Keystore & Verify Secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.jks
-          cd android
-          chmod +x gradlew
-          SUCCESS=0
-          for i in 1 2 3; do
-            ./gradlew bundleRelease --no-daemon \
-              -Pandroid.injected.signing.store.file=$(pwd)/app/release.jks \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$KEY_PASSWORD" \
-              && SUCCESS=1 && break || (echo "Retry $i after Maven 429..." && sleep 20)
-          done
-          if [ "$SUCCESS" -ne 1 ]; then
-            echo "Build failed after 3 attempts"
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "❌ 有 GitHub Secret 留空咗！請檢查 KEYSTORE_BASE64、KEYSTORE_PASSWORD、KEY_ALIAS、KEY_PASSWORD 4 個都有填。"
             exit 1
           fi
+          echo "$KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > android/app/release.jks
+          keytool -list -keystore android/app/release.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
+          echo "✅ 金鑰檔案同密碼檢查通過！"
+
+      - name: Build Signed AAB
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file="$(pwd)/app/release.jks" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
 
       - name: Check Generated Files
         run: |
-          echo "=== 尋找產出嘅 AAB / APK 檔案 ==="
-          find android -type f \( -name "*.aab" -o -name "*.apk" \) || true
+          find android -type f -name "*.aab"
 
       - name: Upload AAB Artifact
         uses: actions/upload-artifact@v4
