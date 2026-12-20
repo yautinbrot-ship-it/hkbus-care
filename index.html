@@ -274,7 +274,7 @@ function updHomeBar(){
 
 function openHomeSetup(){
   el('umTitle').textContent='🏠 設定屋企詳細地址';
-  el('umSub').textContent='輸入屋邨／屋苑＋座數樓名（例如：兆康苑兆平閣）';
+  el('umSub').textContent='輸入屋邨／屋苑＋座數樓名（例如：美孚新邨 / 秀茂坪邨秀暉樓）';
   el('umBar').style.display='none';
   renderHomeSetupBody();
   openMod('uModal');
@@ -283,7 +283,7 @@ function renderHomeSetupBody(){
   el('umBody').innerHTML=`<div style="display:flex;flex-direction:column;gap:12px">
     <div class="scard">
       <div style="font-size:1rem;font-weight:900;color:var(--yel);margin-bottom:8px">屋企詳細地址（XX邨XX樓）</div>
-      <input class="sinp" id="hmInp" value="${homeCfg.address||homeCfg.name||''}" placeholder="例：兆康苑兆平閣 / 秀茂坪邨秀暉樓" oninput="homeCfg.address=this.value.trim();homeCfg.name=this.value.trim();saveHomeStore()">
+      <input class="sinp" id="hmInp" value="${homeCfg.address||homeCfg.name||''}" placeholder="例：美孚新邨 / 秀茂坪邨秀暉樓" oninput="homeCfg.address=this.value.trim();homeCfg.name=this.value.trim();saveHomeStore()">
       <button class="btn btn-home" style="width:100%;margin-top:10px;min-height:48px;font-size:.92rem" onclick="setHereAsHome()">📍 用我而家企緊嘅位置設為屋企</button>
     </div>
     <button class="btn btn-yel" style="width:100%;min-height:52px;font-size:1.05rem" onclick="saveHomeStore();closeMod('uModal');speakTxt('屋企地址已儲存')">✅ 儲存屋企地址</button>
